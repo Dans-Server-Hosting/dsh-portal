@@ -9,6 +9,7 @@ import {
 } from "../src/lib/credentials";
 import { andList, plural } from "../src/lib/text";
 import { relativeTime } from "../src/lib/time";
+import { isFeedbackFilter, portalPathOrNull, PREVIEW_FILE_PATTERN, serverNameProblem } from "../src/lib/types";
 
 // The wording and rule helpers behind the pages, checked directly. They need
 // no browser, so they run once rather than at both viewports.
@@ -163,4 +164,66 @@ test("explain turns plugin and export answers into a capitalised sentence", () =
   expect(explain(new PortalError(401, "Your session has expired; signing you in again."), "plugins")).toBe(
     "Your session has expired; signing you in again.",
   );
+});
+
+test("serverNameProblem holds a name to 2-31 lowercase letters, digits or hyphens, starting with a letter", () => {
+  const shape = "Use 2-31 lowercase letters, digits or hyphens, starting with a letter.";
+  expect(serverNameProblem("ab")).toBeNull();
+  expect(serverNameProblem("my-server-2")).toBeNull();
+  expect(serverNameProblem("a" + "b".repeat(30))).toBeNull();
+  // A trailing hyphen passes the pattern; dsh-api is the one that would refuse it.
+  expect(serverNameProblem("a-")).toBeNull();
+
+  expect(serverNameProblem("a")).toBe(shape);
+  expect(serverNameProblem("a" + "b".repeat(31))).toBe(shape);
+  expect(serverNameProblem("1server")).toBe(shape);
+  expect(serverNameProblem("-server")).toBe(shape);
+  expect(serverNameProblem("MyServer")).toBe(shape);
+  expect(serverNameProblem("my_server")).toBe(shape);
+  expect(serverNameProblem("my server")).toBe(shape);
+
+  // The shape is checked first; only a well-shaped name gets the reserved-word answer.
+  expect(serverNameProblem("omcsi")).toBe('The name must not contain "omcsi".');
+  expect(serverNameProblem("my-omcsi-world")).toBe('The name must not contain "omcsi".');
+  expect(serverNameProblem("OMCSI")).toBe(shape);
+});
+
+test("portalPathOrNull keeps only a path on this portal, up to 200 characters", () => {
+  expect(portalPathOrNull("/servers")).toBe("/servers");
+  expect(portalPathOrNull("/servers/alpha?tab=plugins")).toBe("/servers/alpha?tab=plugins");
+  expect(portalPathOrNull("/" + "a".repeat(199))).toBe("/" + "a".repeat(199));
+
+  expect(portalPathOrNull("/" + "a".repeat(200))).toBeNull();
+  expect(portalPathOrNull("//example.com/servers")).toBeNull();
+  expect(portalPathOrNull("https://example.com/servers")).toBeNull();
+  expect(portalPathOrNull("servers")).toBeNull();
+  expect(portalPathOrNull("")).toBeNull();
+  expect(portalPathOrNull(undefined)).toBeNull();
+  expect(portalPathOrNull(null)).toBeNull();
+  expect(portalPathOrNull(["/servers"])).toBeNull();
+});
+
+test("isFeedbackFilter accepts exactly new, read and all", () => {
+  expect(isFeedbackFilter("new")).toBe(true);
+  expect(isFeedbackFilter("read")).toBe(true);
+  expect(isFeedbackFilter("all")).toBe(true);
+
+  expect(isFeedbackFilter("NEW")).toBe(false);
+  expect(isFeedbackFilter("unread")).toBe(false);
+  expect(isFeedbackFilter("")).toBe(false);
+  expect(isFeedbackFilter(undefined)).toBe(false);
+  expect(isFeedbackFilter(["new"])).toBe(false);
+});
+
+test("PREVIEW_FILE_PATTERN lets through the index and its tiles, and nothing else", () => {
+  expect(PREVIEW_FILE_PATTERN.test("index.json")).toBe(true);
+  expect(PREVIEW_FILE_PATTERN.test("t.0.0.0a1b2c.uwt")).toBe(true);
+  expect(PREVIEW_FILE_PATTERN.test("t.-3.12.ff.uwt")).toBe(true);
+
+  expect(PREVIEW_FILE_PATTERN.test("../index.json")).toBe(false);
+  expect(PREVIEW_FILE_PATTERN.test("index.json.bak")).toBe(false);
+  expect(PREVIEW_FILE_PATTERN.test("t.0.0.0A1B2C.uwt")).toBe(false);
+  expect(PREVIEW_FILE_PATTERN.test("t.0.0..uwt")).toBe(false);
+  expect(PREVIEW_FILE_PATTERN.test("t.0.0.ab.uwt/../x")).toBe(false);
+  expect(PREVIEW_FILE_PATTERN.test("t.a.0.ab.uwt")).toBe(false);
 });
