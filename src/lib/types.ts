@@ -29,6 +29,11 @@ export interface Limits {
   // World thumbnails (RFC 0034): "off" or "manual"; absent on an older dsh-api.
   thumbnail_mode?: "off" | "manual";
   thumbnail_daily_limit?: number;
+  // Arbor servers (RFC 0045): the server types a tenant may choose and the game
+  // version of the Arbor type. Absent while dsh-api has DSH_ARBOR off; the
+  // portal then offers no choice and behaves as before.
+  server_types?: string[];
+  arbor_game_version?: string;
 }
 
 // Exactly what dsh-api's GET /api/v1/default-plugins returns: the plugins
@@ -42,6 +47,16 @@ export interface DefaultPlugin {
   project_url: string | null;
 }
 
+// A server is one type, fixed at creation (RFC 0045). dsh-api leaves the
+// Arbor fields out while DSH_ARBOR is off, and the portal reads a missing
+// `server_type` as "spigot".
+export type ServerType = "spigot" | "arbor";
+
+export interface ArborModRef {
+  id: string;
+  version?: string;
+}
+
 export interface Server {
   name: string;
   hostname: string;
@@ -50,6 +65,13 @@ export interface Server {
   last_woken: string | null;
   players_online: number | null;
   motd: string;
+  server_type?: ServerType;
+  game_version?: string;
+  /** dsh-link, the companion mod: opt-in per server (contract: link_enabled). */
+  link_enabled?: boolean;
+  /** Data shared across the tenant's servers (homes, warps, chat); needs dsh-link. */
+  shared_enabled?: boolean;
+  arbor_mods?: ArborModRef[];
 }
 
 /**
@@ -64,6 +86,10 @@ export interface CreateServerRequest {
   name: string;
   motd?: string;
   operator_username?: string;
+  /** Only sent for Arbor; omitted means spigot. */
+  server_type?: ServerType;
+  /** Catalogue ids of the Arbor mods to install; dsh-api resolves them to pinned downloads. */
+  arbor_mods?: string[];
 }
 
 export interface ApiErrorBody {
@@ -277,3 +303,42 @@ export function serverNameProblem(name: string): string | null {
   }
   return null;
 }
+
+// ---- Arbor live status and dsh-link settings (RFC 0045) ----
+
+/**
+ * What the dsh-link mod last reported for a server: the dsh-api tenant status
+ * endpoint (GET /api/v1/servers/{name}/link/status). No player names or ids.
+ * `updated_at` is when dsh-api received it; a stale one means the server is
+ * asleep or has the link off.
+ */
+export interface LinkStatus {
+  players_online: number;
+  players_max: number;
+  tps: number | null;
+  mspt: number | null;
+  uptime_s: number | null;
+  empty_since: string | null;
+  last_save: string | null;
+  updated_at: string;
+}
+
+/** PATCH /api/v1/servers/{name}/link: the two opt-ins. */
+export interface LinkSettings {
+  link_enabled: boolean;
+  shared_enabled: boolean;
+}
+
+/** An Arbor mod in the portal's static catalogue (src/data/arbor-mods.json). */
+export interface ArborCatalogMod {
+  id: string;
+  title: string;
+  description: string;
+  /** Pinned download; placeholder values until the catalogue has an owner (RFC 0045 open question). */
+  url: string;
+  sha256: string;
+  /** Installed on every Arbor server, not selectable. */
+  included?: boolean;
+}
+
+export const PLAYER_UUID_RE = /^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$/;

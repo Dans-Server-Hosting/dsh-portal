@@ -72,7 +72,7 @@ export function formatWait(seconds: number): string {
 /** Turns an API failure into a sentence a person can act on. */
 export function explain(
   error: unknown,
-  context: "create" | "delete" | "wake" | "load" | "feedback" | "feedback-status" | "password" | "plugins" | "export",
+  context: "create" | "delete" | "wake" | "load" | "feedback" | "feedback-status" | "password" | "plugins" | "export" | "link",
 ): string {
   if (error instanceof PortalError && context === "export" && error.status !== 401) {
     if (error.status === 429) {
@@ -90,6 +90,10 @@ export function explain(
   // switched on yet, catalog down) are each a sentence written to be shown.
   if (error instanceof PortalError && context === "plugins" && error.status !== 401) {
     return error.message.charAt(0).toUpperCase() + error.message.slice(1).replace(/([^.])$/, "$1.");
+  }
+  // dsh-link answers (link off, shared data off, unknown player) are sentences written to be shown.
+  if (error instanceof PortalError && context === "link" && error.status !== 401) {
+    return sentence(error.message);
   }
   if (error instanceof PortalError) {
     switch (error.status) {

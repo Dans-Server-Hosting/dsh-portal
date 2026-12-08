@@ -89,6 +89,20 @@ running in the cluster.
   are online. Restart now?" first when anyone is on. While dsh-api has
   `DSH_PLUGIN_SELECTION` off (the plugin endpoints answer 503) the page shows
   the default plugins as before.
+- **Arbor servers** (RFC 0045, behind `DSH_ARBOR` in dsh-api; **off** by default).
+  The portal reads the flag from `GET /api/v1/limits`: when it lists
+  `server_types` with `arbor` (and `arbor_game_version`), **Create a server**
+  offers *Spigot (plugins)* or *Arbor (mods, Minecraft 26.3)*, and Arbor swaps the
+  plugin note for a mod picker fed by the static catalogue in
+  `src/data/arbor-mods.json` (placeholder URLs and checksums; where the real
+  catalogue lives is an RFC open question, so the portal sends only mod ids and
+  dsh-api resolves them). An Arbor server's page shows its mods instead of
+  plugins, a live status card (players, TPS, last save, empty since, from
+  `GET /api/v1/servers/{name}/link/status`), the two opt-in switches for dsh-link
+  and shared data (`PATCH /api/v1/servers/{name}/link`) with the privacy text, and
+  **Delete a player's shared data** by UUID (`DELETE /api/v1/link/players/{uuid}`),
+  with a confirmation. Without the flag none of this renders. The mock switches
+  it with `POST /mock/arbor` (`MOCK_ARBOR=1` starts it on).
 - **3D export** on the server page (RFC 0021, dsh-api
   `/api/v1/servers/{name}/exports`): **Export world as 3D** turns a box of the
   world (256 × 256 blocks around spawn by default, or two corners typed under

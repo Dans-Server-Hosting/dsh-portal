@@ -68,6 +68,15 @@
 //                                          how the next exports finish: { snapshot } or { error }
 //   POST   /mock/thumbnails                { mode, outcome? } sets DSH_WORLD_THUMBNAILS ("off" unless
 //                                          MOCK_THUMBNAILS=manual) and how the next runs finish: {} or { error }
+//   POST   /mock/arbor                     { enabled } switches Arbor (RFC 0045) on or off, as DSH_ARBOR does
+//                                          (off unless MOCK_ARBOR=1). On: GET /api/v1/limits lists
+//                                          server_types ["spigot","arbor"] + arbor_game_version, POST
+//                                          /api/v1/servers takes server_type + arbor_mods, servers carry the
+//                                          Arbor fields. Off: none of that, and the routes below answer 404.
+//   GET    /api/v1/servers/{name}/link/status   dsh-link's last report (players, TPS, last save, empty since)
+//                                          | 404 asleep / nothing yet | 403 link_disabled   (Arbor servers)
+//   PATCH  /api/v1/servers/{name}/link     { link_enabled?, shared_enabled? } -> both | 409 shared needs link
+//   DELETE /api/v1/link/players/{uuid}     204 | 422 not a UUID  (deletes the player's shared data)
 //   POST   /mock/limits                    { servers_per_tenant, ... } overrides what GET /api/v1/limits
 //                                          answers (and the cap it enforces) until a reset
 //   GET    /mock/api-calls                 { count } of requests to /api/v1/* so far, to show a route
@@ -250,6 +259,12 @@ const DEFAULT_SELECTION = [
   { slug: "viabackwards", title: "ViaBackwards", version: "5.12.0", requires: ["viaversion"] },
 ];
 let pluginSelection = process.env.MOCK_PLUGIN_SELECTION !== "false";
+// Arbor as a second server type (RFC 0045); off by default, as DSH_ARBOR is.
+let arborEnabled = process.env.MOCK_ARBOR === "1";
+/** Player UUIDs whose shared data the mock was asked to delete, for tests to read back. */
+const deletedPlayers = [];
+const ARBOR_MODS = { "dsh-link": "0.1.0", homes: "0.1.0" };
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 /** @type {Map<string, Map<string, object>>} tenant -> name -> server */
 const tenants = new Map();
@@ -340,6 +355,10 @@ function publicView(server) {
   delete rest.operator_username;
   delete rest.plugins;
   delete rest.started_with;
+  // Arbor fields exist only while DSH_ARBOR is on, as in dsh-api.
+  if (!arborEnabled) {
+    for (const key of ["server_type", "game_version", "link_enabled", "shared_enabled", "arbor_mods"]) delete rest[key];
+  }
   return rest;
 }
 
@@ -523,6 +542,8 @@ async function handle(req, res) {
     clusterErrors.clear();
     resetFeedback();
     pluginSelection = process.env.MOCK_PLUGIN_SELECTION !== "false";
+    arborEnabled = process.env.MOCK_ARBOR === "1";
+    deletedPlayers.length = 0;
     worldExport = process.env.MOCK_WORLD_EXPORT === "1";
     exportOutcome = { snapshot: "at_rest" };
     for (const t of exportTimers) clearTimeout(t);
@@ -565,6 +586,12 @@ async function handle(req, res) {
     });
     return res.end(EXPORT_ZIP);
   }
+  if (method === "POST" && pathname === "/mock/arbor") {
+    const body = await readJson(req);
+    arborEnabled = body?.enabled === true;
+    return send(res, 204);
+  }
+  if (method === "GET" && pathname === "/mock/deleted-players") return send(res, 200, deletedPlayers);
   if (method === "POST" && pathname === "/mock/plugins") {
     const body = await readJson(req);
     pluginSelection = body?.enabled !== false;
@@ -604,7 +631,9 @@ async function handle(req, res) {
   }
 
   // ---- dsh-api ----
-  if (pathname === "/api/v1/limits" && method === "GET") return send(res, 200, LIMITS);
+  if (pathname === "/api/v1/limits" && method === "GET") {
+    return send(res, 200, arborEnabled ? { ...LIMITS, server_types: ["spigot", "arbor"], arbor_game_version: "26.3" } : LIMITS);
+  }
   if (pathname === "/api/v1/default-plugins" && method === "GET") return send(res, 200, DEFAULT_PLUGINS);
   if (pathname === "/api/v1/catalog" && method === "GET") {
     if (!pluginSelection) return send(res, 503, { detail: "choosing plugins is not switched on for this service yet" });
@@ -661,6 +690,52 @@ async function handle(req, res) {
 
   const servers = serversFor(tenant);
 
+  m = /^\/api\/v1\/link\/players\/([^/]+)$/.exec(pathname);
+  if (m) {
+    if (!arborEnabled) return send(res, 404, { message: "not found" });
+    if (method !== "DELETE") return send(res, 405, { message: "method not allowed" });
+    if (!UUID_RE.test(decodeURIComponent(m[1]))) return send(res, 422, { message: "player must be a UUID" });
+    deletedPlayers.push(decodeURIComponent(m[1]).toLowerCase());
+    return send(res, 204);
+  }
+
+  m = /^\/api\/v1\/servers\/([^/]+)\/link(\/status)?$/.exec(pathname);
+  if (m) {
+    const target = servers.get(m[1]);
+    if (!arborEnabled || !target || target.server_type !== "arbor") return send(res, 404, { message: "not found" });
+    if (m[2] && method === "GET") {
+      if (!target.link_enabled) return send(res, 403, { error: "link_disabled", message: "dsh-link is switched off for this server" });
+      if (target.state !== "awake") return send(res, 404, { message: "no status yet" });
+      const now = Date.now();
+      const online = target.players_online ?? 0;
+      return send(res, 200, {
+        players_online: online,
+        players_max: 20,
+        tps: 19.8,
+        mspt: 12.5,
+        uptime_s: 3600,
+        empty_since: online === 0 ? new Date(now - 5 * 60_000).toISOString() : null,
+        last_save: new Date(now - 90_000).toISOString(),
+        updated_at: new Date(now - 10_000).toISOString(),
+      });
+    }
+    if (!m[2] && method === "PATCH") {
+      const body = (await readJson(req)) ?? {};
+      if (typeof body.link_enabled === "boolean") {
+        target.link_enabled = body.link_enabled;
+        if (!body.link_enabled) target.shared_enabled = false;
+      }
+      if (typeof body.shared_enabled === "boolean") {
+        if (body.shared_enabled && !target.link_enabled) {
+          return send(res, 409, { message: "turn on dsh-link before sharing data between servers" });
+        }
+        target.shared_enabled = body.shared_enabled;
+      }
+      return send(res, 200, { link_enabled: target.link_enabled, shared_enabled: target.shared_enabled });
+    }
+    return send(res, 405, { message: "method not allowed" });
+  }
+
   if (pathname === "/api/v1/servers" && method === "GET") {
     return send(res, 200, [...servers.values()].map(publicView));
   }
@@ -682,7 +757,23 @@ async function handle(req, res) {
     if (servers.size >= LIMITS.servers_per_tenant) {
       return send(res, 403, { message: `the free tier allows ${LIMITS.servers_per_tenant} server per account` });
     }
+    const wantsArbor = body.server_type === "arbor";
+    if (body.server_type !== undefined && body.server_type !== "spigot" && !(wantsArbor && arborEnabled)) {
+      return send(res, 422, { message: "server_type is not available on this service" });
+    }
+    const arborFields = wantsArbor
+      ? {
+          server_type: "arbor",
+          game_version: "26.3",
+          link_enabled: false,
+          shared_enabled: false,
+          arbor_mods: ["dsh-link", ...(Array.isArray(body.arbor_mods) ? body.arbor_mods.filter((id) => id in ARBOR_MODS && id !== "dsh-link") : [])].map(
+            (id) => ({ id, version: ARBOR_MODS[id] }),
+          ),
+        }
+      : { server_type: "spigot", game_version: "26.2" };
     const server = {
+      ...arborFields,
       name,
       hostname: `${name}.example.com`,
       dashboard_url: `https://${name}.example.com/dashboard`,

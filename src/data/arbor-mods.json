@@ -1,0 +1,17 @@
+[
+  {
+    "id": "dsh-link",
+    "title": "dsh-link",
+    "description": "Connects the server to this portal: live status, safe sleep signals and, if you turn them on, events and data shared between your servers.",
+    "url": "https://example.invalid/placeholder/dsh-link.jar",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "included": true
+  },
+  {
+    "id": "homes",
+    "title": "Homes",
+    "description": "Players set homes and teleport back to them.",
+    "url": "https://example.invalid/placeholder/homes.jar",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+]

@@ -12,6 +12,8 @@ import type {
   FeedbackRequest,
   FeedbackStatus,
   Limits,
+  LinkSettings,
+  LinkStatus,
   Me,
   RemovedPlugin,
   Server,
@@ -135,6 +137,18 @@ export const api = {
     call<Server>(`/api/v1/servers/${encodeURIComponent(name)}/wake`, { token, method: "POST" }),
   deleteServer: (token: string, name: string, force: boolean) =>
     call<void>(`/api/v1/servers/${encodeURIComponent(name)}${force ? "?force=true" : ""}`, { token, method: "DELETE" }),
+  // Arbor servers (RFC 0045). Status answers 404 until the mod has reported once.
+  linkStatus: (token: string, name: string) =>
+    call<LinkStatus>(`/api/v1/servers/${encodeURIComponent(name)}/link/status`, { token }),
+  setLink: (token: string, name: string, settings: Partial<LinkSettings>) =>
+    call<LinkSettings>(`/api/v1/servers/${encodeURIComponent(name)}/link`, {
+      token,
+      method: "PATCH",
+      body: JSON.stringify(settings),
+    }),
+  /** Deletes every shared record of one player (by UUID) across the tenant's servers. */
+  deletePlayerData: (token: string, uuid: string) =>
+    call<void>(`/api/v1/link/players/${encodeURIComponent(uuid)}`, { token, method: "DELETE" }),
   catalog: () => call<CatalogPlugin[]>("/api/v1/catalog"),
   serverPlugins: (token: string, name: string) =>
     call<ServerPlugins>(`/api/v1/servers/${encodeURIComponent(name)}/plugins`, { token }),

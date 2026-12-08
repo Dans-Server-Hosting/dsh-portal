@@ -13,6 +13,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { portalFetch } from "@/lib/client";
 import { usePolling } from "@/lib/usePolling";
 import type { DefaultPlugin, Limits, Server, ServerPlugins, WorldExport, WorldThumbnail } from "@/lib/types";
+import ArborSection from "./ArborSection";
 import { DefaultPluginList } from "./DefaultPlugins";
 import PluginsSection from "./PluginsSection";
 import ServerActions from "./ServerActions";
@@ -77,6 +78,8 @@ export default function ServerDetail({
   const load = useCallback(() => portalFetch<Server>(`/api/servers/${encodeURIComponent(initial.name)}`), [initial.name]);
   const { data: server, setData, error: pollError, updatedAt } = usePolling(load, initial);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Arbor servers (RFC 0045) have mods, not plugins. The field is absent while DSH_ARBOR is off.
+  const isArbor = server.server_type === "arbor";
 
   return (
     <Stack spacing={2}>
@@ -111,6 +114,13 @@ export default function ServerDetail({
                 {describeState(server)}
               </Typography>
             </Row>
+            {isArbor && (
+              <Row label="Type">
+                <Typography variant="body2" data-testid="server-type">
+                  Arbor (mods), Minecraft {server.game_version ?? "26.3"}
+                </Typography>
+              </Row>
+            )}
             <Row label="Last woken">
               <Typography variant="body2" data-testid="last-woken">
                 {formatWhen(server.last_woken)}
@@ -127,7 +137,8 @@ export default function ServerDetail({
         </CardContent>
       </Card>
       {thumbnail && <WorldThumbnailSection server={server.name} initial={thumbnail.view} />}
-      {plugins ? (
+      {isArbor && <ArborSection server={server} onSettings={(patch) => setData({ ...server, ...patch })} />}
+      {isArbor ? null : plugins ? (
         <PluginsSection initial={plugins} />
       ) : defaultPlugins.length > 0 && (
         <Card>
