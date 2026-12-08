@@ -42,6 +42,16 @@ export interface DefaultPlugin {
   project_url: string | null;
 }
 
+// A server is one type, fixed at creation (RFC 0045). dsh-api leaves the
+// Arbor fields out while DSH_ARBOR is off, and the portal reads a missing
+// `server_type` as "spigot".
+export type ServerType = "spigot" | "arbor";
+
+export interface ArborModRef {
+  id: string;
+  version?: string;
+}
+
 export interface Server {
   name: string;
   hostname: string;
@@ -50,6 +60,13 @@ export interface Server {
   last_woken: string | null;
   players_online: number | null;
   motd: string;
+  server_type?: ServerType;
+  game_version?: string;
+  /** dsh-link, the companion mod: opt-in per server (contract: link_enabled). */
+  link_enabled?: boolean;
+  /** Data shared across the tenant's servers (homes, warps, chat); needs dsh-link. */
+  shared_enabled?: boolean;
+  arbor_mods?: ArborModRef[];
 }
 
 /**
@@ -64,7 +81,16 @@ export interface CreateServerRequest {
   name: string;
   motd?: string;
   operator_username?: string;
+  /** Only sent for Arbor; omitted means spigot. */
+  server_type?: ServerType;
+  /** Catalogue ids of the chosen Arbor mods, as the browser sends them to the portal. */
+  arbor_mods?: string[];
 }
+
+/** What the portal sends dsh-api: the chosen mods pinned from the catalogue by the portal's server side. */
+export type CreateServerPayload = Omit<CreateServerRequest, "arbor_mods"> & {
+  arbor_mods?: { id: string; url: string; sha256: string }[];
+};
 
 export interface ApiErrorBody {
   message: string;
@@ -277,3 +303,61 @@ export function serverNameProblem(name: string): string | null {
   }
   return null;
 }
+
+// ---- Arbor live status and dsh-link settings (RFC 0045) ----
+
+/**
+ * What the dsh-link mod last reported (inside GET /api/v1/servers/{name}/live).
+ * No player names or ids. `at` is when dsh-api received it.
+ */
+export interface LinkStatus {
+  at: string;
+  players_online: number;
+  players_max: number | null;
+  tps: number | null;
+  mspt: number | null;
+  uptime_s: number | null;
+  empty_since: string | null;
+  last_save: string | null;
+}
+
+/**
+ * GET /api/v1/servers/{name}/live, and what PUT .../link answers: the toggles, the
+ * latest status and `fresh` (a report arrived recently; false while asleep).
+ * The Discord webhook is a secret: only whether it is set, and its id, come back.
+ */
+export interface LinkLive {
+  server: string;
+  server_type: ServerType;
+  game_version: string;
+  link_enabled: boolean;
+  shared_enabled: boolean;
+  events_webhook: { set: boolean; hint: string | null };
+  fresh: boolean;
+  status: LinkStatus | null;
+}
+
+/** The body of PUT .../link; every field optional, `events_webhook_url: null` removes the webhook. */
+export interface LinkUpdate {
+  link_enabled?: boolean;
+  shared_enabled?: boolean;
+  events_webhook_url?: string | null;
+}
+
+/**
+ * An Arbor mod as dsh-api serves the catalogue (GET /api/v1/arbor/catalogue, from
+ * Arborworks/catalogue's catalogue.json). dsh-api pins the chosen version at
+ * selection; the portal sends only ids.
+ */
+export interface ArborCatalogMod {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  url: string;
+  sha256: string;
+  requires_arbor?: string;
+  game_version?: string;
+}
+
+export const PLAYER_UUID_RE = /^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$/;

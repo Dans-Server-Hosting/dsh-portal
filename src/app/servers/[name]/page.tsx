@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Alert from "@mui/material/Alert";
 import ServerDetail from "@/components/ServerDetail";
 import SessionExpired from "@/components/SessionExpired";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, arborOffer } from "@/lib/api";
 import { requireSession } from "@/lib/require-session";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +37,8 @@ export default async function ServerPage({ params }: Props) {
         .then((view) => ({ view }))
         .catch((error) => (error instanceof ApiError && error.status === 404 ? { view: null } : null)),
     ]);
+    const arborCatalogue =
+      server.server_type === "arbor" ? ((await arborOffer()) ?? []) : [];
     return (
       <ServerDetail
         initial={server}
@@ -45,6 +47,7 @@ export default async function ServerPage({ params }: Props) {
         exports={exports}
         limits={limits}
         thumbnail={thumbnail}
+        arborCatalogue={arborCatalogue}
       />
     );
   } catch (error) {

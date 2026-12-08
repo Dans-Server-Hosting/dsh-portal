@@ -141,3 +141,20 @@ export async function setMockThumbnails(mode: "off" | "manual", outcome?: { erro
   });
   expect(response.ok).toBeTruthy();
 }
+
+/** Switches the mock's Arbor server type on or off, as DSH_ARBOR does (RFC 0045). */
+export async function setMockArbor(enabled: boolean) {
+  const response = await fetch(`${MOCK_URL}/mock/arbor`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  expect(response.ok).toBeTruthy();
+}
+
+/** The player UUIDs the mock was asked to delete shared data for. */
+export async function mockDeletedPlayers(): Promise<string[]> {
+  const response = await fetch(`${MOCK_URL}/mock/deleted-players`);
+  expect(response.ok).toBeTruthy();
+  return (await response.json()) as string[];
+}
