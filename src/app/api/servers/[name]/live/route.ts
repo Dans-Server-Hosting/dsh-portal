@@ -8,5 +8,5 @@ type Params = { params: Promise<{ name: string }> };
 
 export async function GET(_request: NextRequest, { params }: Params) {
   const { name } = await params;
-  return withSession((token) => api.linkStatus(token, name));
+  return withSession((token) => api.liveStatus(token, name));
 }

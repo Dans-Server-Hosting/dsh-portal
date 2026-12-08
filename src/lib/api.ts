@@ -2,18 +2,19 @@ import "server-only";
 import { apiBaseUrl } from "./config";
 import type {
   AddedPlugins,
+  ArborCatalogMod,
   ApplyResult,
   CatalogPlugin,
   CreatedServer,
-  CreateServerRequest,
+  CreateServerPayload,
   DefaultPlugin,
   Feedback,
   FeedbackFilter,
   FeedbackRequest,
   FeedbackStatus,
   Limits,
-  LinkSettings,
-  LinkStatus,
+  LinkLive,
+  LinkUpdate,
   Me,
   RemovedPlugin,
   Server,
@@ -131,24 +132,21 @@ export const api = {
   listServers: (token: string) => call<Server[]>("/api/v1/servers", { token }),
   getServer: (token: string, name: string) => call<Server>(`/api/v1/servers/${encodeURIComponent(name)}`, { token }),
   /** 202 with the server in state `provisioning`; GET reports the progress from there. */
-  createServer: (token: string, body: CreateServerRequest) =>
+  createServer: (token: string, body: CreateServerPayload) =>
     call<CreatedServer>("/api/v1/servers", { token, method: "POST", body: JSON.stringify(body) }),
   wakeServer: (token: string, name: string) =>
     call<Server>(`/api/v1/servers/${encodeURIComponent(name)}/wake`, { token, method: "POST" }),
   deleteServer: (token: string, name: string, force: boolean) =>
     call<void>(`/api/v1/servers/${encodeURIComponent(name)}${force ? "?force=true" : ""}`, { token, method: "DELETE" }),
-  // Arbor servers (RFC 0045). Status answers 404 until the mod has reported once.
-  linkStatus: (token: string, name: string) =>
-    call<LinkStatus>(`/api/v1/servers/${encodeURIComponent(name)}/link/status`, { token }),
-  setLink: (token: string, name: string, settings: Partial<LinkSettings>) =>
-    call<LinkSettings>(`/api/v1/servers/${encodeURIComponent(name)}/link`, {
-      token,
-      method: "PATCH",
-      body: JSON.stringify(settings),
-    }),
-  /** Deletes every shared record of one player (by UUID) across the tenant's servers. */
+  // Arbor servers (RFC 0045). The catalogue route exists only while DSH_ARBOR is on (404 otherwise);
+  // 503 means on, but the catalogue repo could not be read.
+  arborCatalogue: () => call<ArborCatalogMod[]>("/v1/arbor/catalogue"),
+  liveStatus: (token: string, name: string) => call<LinkLive>(`/api/v1/servers/${encodeURIComponent(name)}/live`, { token }),
+  setLink: (token: string, name: string, update: LinkUpdate) =>
+    call<LinkLive>(`/api/v1/servers/${encodeURIComponent(name)}/link`, { token, method: "PUT", body: JSON.stringify(update) }),
+  /** Deletes every shared record of one player (by UUID) across the tenant's servers, with the tenant's own token. */
   deletePlayerData: (token: string, uuid: string) =>
-    call<void>(`/api/v1/link/players/${encodeURIComponent(uuid)}`, { token, method: "DELETE" }),
+    call<Record<string, unknown>>(`/v1/link/players/${encodeURIComponent(uuid)}`, { token, method: "DELETE" }),
   catalog: () => call<CatalogPlugin[]>("/api/v1/catalog"),
   serverPlugins: (token: string, name: string) =>
     call<ServerPlugins>(`/api/v1/servers/${encodeURIComponent(name)}/plugins`, { token }),
@@ -201,3 +199,15 @@ export const api = {
   setFeedbackStatus: (token: string, id: number, status: FeedbackStatus) =>
     call<Feedback>(`/api/v1/feedback/${id}`, { token, method: "PATCH", body: JSON.stringify({ status }) }),
 };
+
+/**
+ * Whether dsh-api has Arbor on (RFC 0045), read from its catalogue route: answered means on
+ * (with the mods, or none when the catalogue is unreadable), 404 or no answer means off.
+ */
+export async function arborOffer(): Promise<ArborCatalogMod[] | null> {
+  try {
+    return await api.arborCatalogue();
+  } catch (error) {
+    return error instanceof ApiError && error.status === 503 ? [] : null;
+  }
+}

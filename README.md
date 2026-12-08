@@ -90,16 +90,17 @@ running in the cluster.
   `DSH_PLUGIN_SELECTION` off (the plugin endpoints answer 503) the page shows
   the default plugins as before.
 - **Arbor servers** (RFC 0045, behind `DSH_ARBOR` in dsh-api; **off** by default).
-  The portal reads the flag from `GET /api/v1/limits`: when it lists
-  `server_types` with `arbor` (and `arbor_game_version`), **Create a server**
+  The portal reads the flag from dsh-api's `GET /v1/arbor/catalogue` (it answers only
+  while the flag is on): then **Create a server**
   offers *Spigot (plugins)* or *Arbor (mods, Minecraft 26.3)*, and Arbor swaps the
-  plugin note for a mod picker fed by the static catalogue in
-  `src/data/arbor-mods.json` (placeholder URLs and checksums; where the real
-  catalogue lives is an RFC open question, so the portal sends only mod ids and
-  dsh-api resolves them). An Arbor server's page shows its mods instead of
+  plugin note for a mod picker fed by dsh-api's `GET /v1/arbor/catalogue` (the
+  `Arborworks/catalogue` `catalogue.json`, read through dsh-api, never from GitHub; the
+  portal sends only mod ids and dsh-api pins the version). An Arbor server's page shows its mods instead of
   plugins, a live status card (players, TPS, last save, empty since, from
-  `GET /api/v1/servers/{name}/link/status`), the two opt-in switches for dsh-link
-  and shared data (`PATCH /api/v1/servers/{name}/link`) with the privacy text, and
+  `GET /api/v1/servers/{name}/live`), the two opt-in switches for dsh-link
+  and shared data (`PUT /api/v1/servers/{name}/link`) with the privacy text (including the in-game
+  `/dsh privacy off` player opt-out), a write-only **Events webhook (Discord)** field (the page
+  only ever says "set" or "not set", with Replace and Remove; events go only there), and
   **Delete a player's shared data** by UUID (`DELETE /api/v1/link/players/{uuid}`),
   with a confirmation. Without the flag none of this renders. The mock switches
   it with `POST /mock/arbor` (`MOCK_ARBOR=1` starts it on).

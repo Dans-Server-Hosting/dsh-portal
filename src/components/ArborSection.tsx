@@ -16,15 +16,14 @@ import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { explain, PortalError, portalFetch } from "@/lib/client";
+import { explain, portalFetch } from "@/lib/client";
 import { relativeTime } from "@/lib/time";
 import { usePolling } from "@/lib/usePolling";
-import { PLAYER_UUID_RE, type LinkSettings, type LinkStatus, type Server } from "@/lib/types";
-import catalog from "@/data/arbor-mods.json";
+import { PLAYER_UUID_RE, type ArborCatalogMod, type LinkLive, type LinkUpdate, type Server } from "@/lib/types";
 
 /** The privacy text shown beside the two switches (RFC 0045, "Privacy"). */
 export const LINK_PRIVACY_TEXT =
-  "dsh-link sends this service the player count, server speed (TPS), the time of the last save, and join, leave, death and advancement events with the player's name and ID. It never sends IP addresses. Status is kept for 24 hours and events for 30 days.";
+  "dsh-link sends this service the player count, server speed (TPS), the time of the last save, and join, leave, death and advancement events with the player's name and ID. It never sends IP addresses. Status is kept for 24 hours and events for 30 days. A player can opt out in game with /dsh privacy off: they are then counted anonymously, with no events, profile or chat relay, and their stored events are deleted.";
 export const SHARED_PRIVACY_TEXT =
   "Shared data lets your servers share homes, warps, chat and player profiles with each other, and nobody else. It is kept until you delete a player's data below or delete the servers.";
 
@@ -46,25 +45,10 @@ function when(iso: string | null, none: string): string {
   return Number.isNaN(new Date(iso).getTime()) ? iso : relativeTime(iso);
 }
 
-function StatusCard({ server }: { server: Server }) {
-  const base = `/api/servers/${encodeURIComponent(server.name)}/link/status`;
-  // 404 means "nothing reported yet" and is not an error worth a banner.
-  const load = useCallback(async (): Promise<LinkStatus | null> => {
-    try {
-      return await portalFetch<LinkStatus>(base);
-    } catch (e) {
-      if (e instanceof PortalError && (e.status === 404 || e.status === 403)) return null;
-      throw e;
-    }
-  }, [base]);
-  const { data: status, refresh } = usePolling(load, null as LinkStatus | null, 15_000);
-  // Fetch at once, and again when the server wakes or the link is switched, rather than after the first interval.
-  useEffect(() => {
-    void refresh();
-  }, [refresh, server.state, server.link_enabled]);
-
+function StatusCard({ server, live, link }: { server: Server; live: LinkLive | null; link: boolean }) {
+  const status = live?.fresh ? live.status : null;
   let body: React.ReactNode;
-  if (!server.link_enabled) {
+  if (!link) {
     body = (
       <Typography variant="body2" color="text.secondary" data-testid="arbor-status-off">
         Live status is off. Turn on dsh-link below to see players, speed and the last save here.
@@ -84,7 +68,11 @@ function StatusCard({ server }: { server: Server }) {
         sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(4, 1fr)" }, gap: 2 }}
         data-testid="arbor-status-values"
       >
-        <Stat label="Players online" value={`${status.players_online} of ${status.players_max}`} testId="arbor-players" />
+        <Stat
+          label="Players online"
+          value={status.players_max === null ? `${status.players_online}` : `${status.players_online} of ${status.players_max}`}
+          testId="arbor-players"
+        />
         <Stat label="TPS" value={status.tps === null ? "unknown" : status.tps.toFixed(1)} testId="arbor-tps" />
         <Stat label="Last save" value={when(status.last_save, "not yet")} testId="arbor-last-save" />
         <Stat
@@ -109,21 +97,32 @@ function StatusCard({ server }: { server: Server }) {
   );
 }
 
-function LinkCard({ server, onChanged }: { server: Server; onChanged: (patch: Partial<LinkSettings>) => void }) {
+/** PUT .../link: saves and returns the fresh live view. */
+async function putLink(name: string, update: LinkUpdate): Promise<LinkLive> {
+  return portalFetch<LinkLive>(`/api/servers/${encodeURIComponent(name)}/link`, { method: "PUT", body: JSON.stringify(update) });
+}
+
+function LinkCard({
+  server,
+  live,
+  link,
+  shared,
+  onLive,
+}: {
+  server: Server;
+  live: LinkLive | null;
+  link: boolean;
+  shared: boolean;
+  onLive: (live: LinkLive) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const link = !!server.link_enabled;
-  const shared = !!server.shared_enabled;
 
-  async function save(patch: Partial<LinkSettings>) {
+  async function save(patch: LinkUpdate) {
     setBusy(true);
     setError(null);
     try {
-      const saved = await portalFetch<LinkSettings>(`/api/servers/${encodeURIComponent(server.name)}/link`, {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      });
-      onChanged(saved);
+      onLive(await putLink(server.name, patch));
     } catch (e) {
       setError(explain(e, "link"));
     } finally {
@@ -172,10 +171,81 @@ function LinkCard({ server, onChanged }: { server: Server; onChanged: (patch: Pa
               {!link && " Turn on dsh-link first."}
             </Typography>
           </Box>
+          <EventsWebhook server={server} live={live} link={link} onLive={onLive} />
           <DeletePlayerData />
         </Stack>
       </CardContent>
     </Card>
+  );
+}
+
+const WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
+
+/** Write-only: shows whether a Discord webhook is set, never the URL. */
+function EventsWebhook({ server, live, link, onLive }: { server: Server; live: LinkLive | null; link: boolean; onLive: (live: LinkLive) => void }) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isSet = !!live?.events_webhook.set;
+  const valid = WEBHOOK_RE.test(url.trim());
+
+  async function save(value: string | null) {
+    setBusy(true);
+    setError(null);
+    try {
+      onLive(await putLink(server.name, { events_webhook_url: value }));
+      setUrl("");
+    } catch (e) {
+      setError(explain(e, "link"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Box data-testid="events-webhook">
+      <Typography variant="subtitle2" component="h3" gutterBottom>
+        Events webhook (Discord)
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Join, leave, death and advancement events are posted only to the Discord webhook you enter here, nowhere else. Without one
+        they are kept for this portal only. The address is stored as a secret and is never shown again.
+      </Typography>
+      {error && (
+        <Alert severity="error" sx={{ mb: 1 }}>
+          {error}
+        </Alert>
+      )}
+      <Typography variant="body2" sx={{ mb: 1 }} data-testid="webhook-state">
+        Webhook: <strong>{isSet ? "set" : "not set"}</strong>{isSet && live?.events_webhook.hint ? ` (${live.events_webhook.hint})` : ""}
+      </Typography>
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+        <TextField
+          label={isSet ? "New webhook URL (replaces the current one)" : "Webhook URL"}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          size="small"
+          fullWidth
+          disabled={busy || !link}
+          error={url.trim() !== "" && !valid}
+          helperText={url.trim() !== "" && !valid ? "That does not look like a Discord webhook address." : " "}
+          inputProps={{ "data-testid": "webhook-input", autoCapitalize: "none", autoCorrect: "off", spellCheck: false }}
+        />
+        <Button variant="outlined" disabled={busy || !valid} onClick={() => void save(url.trim())} data-testid="webhook-save" sx={{ alignSelf: { sm: "flex-start" }, whiteSpace: "nowrap" }}>
+          {isSet ? "Replace" : "Save"}
+        </Button>
+        {isSet && (
+          <Button color="error" disabled={busy} onClick={() => void save(null)} data-testid="webhook-remove" sx={{ alignSelf: { sm: "flex-start" } }}>
+            Remove
+          </Button>
+        )}
+      </Stack>
+      {!link && (
+        <Typography variant="caption" color="text.secondary">
+          Turn on dsh-link first.
+        </Typography>
+      )}
+    </Box>
   );
 }
 
@@ -266,8 +336,9 @@ function DeletePlayerData() {
   );
 }
 
-function ModsCard({ server }: { server: Server }) {
-  const titles = new Map(catalog.map((m) => [m.id, m.title]));
+function ModsCard({ server, catalogue }: { server: Server; catalogue: ArborCatalogMod[] }) {
+  const titles = new Map(catalogue.map((m) => [m.id, m.name]));
+  const versions = new Map(catalogue.map((m) => [m.id, m.version]));
   const mods = server.arbor_mods ?? [];
   return (
     <Card data-testid="arbor-mods">
@@ -282,7 +353,7 @@ function ModsCard({ server }: { server: Server }) {
         ) : (
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
             {mods.map((m) => (
-              <Chip key={m.id} label={`${titles.get(m.id) ?? m.id}${m.version ? ` ${m.version}` : ""}`} size="small" />
+              <Chip key={m.id} label={`${titles.get(m.id) ?? m.id}${(m.version ?? versions.get(m.id)) ? ` ${m.version ?? versions.get(m.id)}` : ""}`} size="small" />
             ))}
           </Stack>
         )}
@@ -295,12 +366,20 @@ function ModsCard({ server }: { server: Server }) {
 }
 
 /** The Arbor-only part of the server page (RFC 0045): mods, live status, dsh-link switches. */
-export default function ArborSection({ server, onSettings }: { server: Server; onSettings: (patch: Partial<LinkSettings>) => void }) {
+export default function ArborSection({ server, catalogue = [] }: { server: Server; catalogue?: ArborCatalogMod[] }) {
+  const load = useCallback(() => portalFetch<LinkLive>(`/api/servers/${encodeURIComponent(server.name)}/live`), [server.name]);
+  const { data: live, setData, refresh } = usePolling<LinkLive | null>(load, null, 15_000);
+  // Fetch at once, and again when the server wakes or sleeps, rather than after the first interval.
+  useEffect(() => {
+    void refresh();
+  }, [refresh, server.state]);
+  const link = live ? live.link_enabled : !!server.link_enabled;
+  const shared = live ? live.shared_enabled : !!server.shared_enabled;
   return (
     <Stack spacing={2} data-testid="arbor-section">
-      <ModsCard server={server} />
-      <StatusCard server={server} />
-      <LinkCard server={server} onChanged={onSettings} />
+      <ModsCard server={server} catalogue={catalogue} />
+      <StatusCard server={server} live={live} link={link} />
+      <LinkCard server={server} live={live} link={link} shared={shared} onLive={setData} />
     </Stack>
   );
 }

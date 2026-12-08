@@ -12,7 +12,7 @@ import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { portalFetch } from "@/lib/client";
 import { usePolling } from "@/lib/usePolling";
-import type { DefaultPlugin, Limits, Server, ServerPlugins, WorldExport, WorldThumbnail } from "@/lib/types";
+import type { ArborCatalogMod, DefaultPlugin, Limits, Server, ServerPlugins, WorldExport, WorldThumbnail } from "@/lib/types";
 import ArborSection from "./ArborSection";
 import { DefaultPluginList } from "./DefaultPlugins";
 import PluginsSection from "./PluginsSection";
@@ -63,6 +63,7 @@ export default function ServerDetail({
   exports = null,
   limits = null,
   thumbnail = null,
+  arborCatalogue = [],
 }: {
   initial: Server;
   defaultPlugins?: DefaultPlugin[];
@@ -73,6 +74,8 @@ export default function ServerDetail({
   limits?: Limits | null;
   /** The world thumbnail (RFC 0034): null while switched off; `view` is null while there is no picture yet. */
   thumbnail?: { view: WorldThumbnail | null } | null;
+  /** Names for the mods of an Arbor server (RFC 0045); ids are shown without it. */
+  arborCatalogue?: ArborCatalogMod[];
 }) {
   const router = useRouter();
   const load = useCallback(() => portalFetch<Server>(`/api/servers/${encodeURIComponent(initial.name)}`), [initial.name]);
@@ -137,7 +140,7 @@ export default function ServerDetail({
         </CardContent>
       </Card>
       {thumbnail && <WorldThumbnailSection server={server.name} initial={thumbnail.view} />}
-      {isArbor && <ArborSection server={server} onSettings={(patch) => setData({ ...server, ...patch })} />}
+      {isArbor && <ArborSection server={server} catalogue={arborCatalogue} />}
       {isArbor ? null : plugins ? (
         <PluginsSection initial={plugins} />
       ) : defaultPlugins.length > 0 && (

@@ -69,14 +69,17 @@
 //   POST   /mock/thumbnails                { mode, outcome? } sets DSH_WORLD_THUMBNAILS ("off" unless
 //                                          MOCK_THUMBNAILS=manual) and how the next runs finish: {} or { error }
 //   POST   /mock/arbor                     { enabled } switches Arbor (RFC 0045) on or off, as DSH_ARBOR does
-//                                          (off unless MOCK_ARBOR=1). On: GET /api/v1/limits lists
-//                                          server_types ["spigot","arbor"] + arbor_game_version, POST
-//                                          /api/v1/servers takes server_type + arbor_mods, servers carry the
-//                                          Arbor fields. Off: none of that, and the routes below answer 404.
-//   GET    /api/v1/servers/{name}/link/status   dsh-link's last report (players, TPS, last save, empty since)
-//                                          | 404 asleep / nothing yet | 403 link_disabled   (Arbor servers)
-//   PATCH  /api/v1/servers/{name}/link     { link_enabled?, shared_enabled? } -> both | 409 shared needs link
-//   DELETE /api/v1/link/players/{uuid}     204 | 422 not a UUID  (deletes the player's shared data)
+//                                          (off unless MOCK_ARBOR=1). On: GET /v1/arbor/catalogue answers (the
+//                                          portal reads the flag from that), POST /api/v1/servers takes
+//                                          server_type + arbor_mods [{id,url,sha256}], servers carry the Arbor
+//                                          fields. Off: none of that; the routes below answer 404.
+//   GET    /v1/arbor/catalogue             the mod catalogue (dsh-api's view of Arborworks/catalogue; public)
+//   GET    /api/v1/servers/{name}/live     { server, server_type, game_version, link_enabled, shared_enabled,
+//                                          events_webhook: {set, hint}, fresh, status } (Arbor servers; the
+//                                          status is fresh only while the server is awake and dsh-link on)
+//   PUT    /api/v1/servers/{name}/link     { link_enabled?, shared_enabled?, events_webhook_url? (null removes) }
+//                                          -> the live view | 409 shared needs link | 422 not a Discord webhook
+//   DELETE /v1/link/players/{uuid}         200 {} | 422 not a UUID  (tenant token; deletes shared data)
 //   POST   /mock/limits                    { servers_per_tenant, ... } overrides what GET /api/v1/limits
 //                                          answers (and the cap it enforces) until a reset
 //   GET    /mock/api-calls                 { count } of requests to /api/v1/* so far, to show a route
@@ -263,7 +266,31 @@ let pluginSelection = process.env.MOCK_PLUGIN_SELECTION !== "false";
 let arborEnabled = process.env.MOCK_ARBOR === "1";
 /** Player UUIDs whose shared data the mock was asked to delete, for tests to read back. */
 const deletedPlayers = [];
-const ARBOR_MODS = { "dsh-link": "0.1.0", homes: "0.1.0" };
+const ARBOR_MODS = { "dsh-link": "0.1.0", homes: "0.1.0", warps: "0.1.0" };
+// What dsh-api serves from Arborworks/catalogue's catalogue.json (dsh-link itself is not listed).
+const ARBOR_CATALOGUE = [
+  {
+    id: "homes",
+    name: "Homes",
+    description: "Players set homes and teleport back to them.",
+    version: "0.1.0",
+    url: "https://example.invalid/placeholder/homes.jar",
+    sha256: "0".repeat(64),
+    requires_arbor: "0.2.0",
+    game_version: "26.3",
+  },
+  {
+    id: "warps",
+    name: "Warps",
+    description: "Named places anyone can travel to.",
+    version: "0.1.0",
+    url: "https://example.invalid/placeholder/warps.jar",
+    sha256: "1".repeat(64),
+    requires_arbor: "0.2.0",
+    game_version: "26.3",
+  },
+];
+const WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
 const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 /** @type {Map<string, Map<string, object>>} tenant -> name -> server */
@@ -359,6 +386,8 @@ function publicView(server) {
   if (!arborEnabled) {
     for (const key of ["server_type", "game_version", "link_enabled", "shared_enabled", "arbor_mods"]) delete rest[key];
   }
+  // The webhook address is write-only: it never leaves the API (the live view says only whether it is set).
+  delete rest.events_webhook_url;
   return rest;
 }
 
@@ -591,6 +620,9 @@ async function handle(req, res) {
     arborEnabled = body?.enabled === true;
     return send(res, 204);
   }
+  if (method === "GET" && pathname === "/v1/arbor/catalogue") {
+    return arborEnabled ? send(res, 200, ARBOR_CATALOGUE) : send(res, 404, { message: "not found" });
+  }
   if (method === "GET" && pathname === "/mock/deleted-players") return send(res, 200, deletedPlayers);
   if (method === "POST" && pathname === "/mock/plugins") {
     const body = await readJson(req);
@@ -632,12 +664,22 @@ async function handle(req, res) {
 
   // ---- dsh-api ----
   if (pathname === "/api/v1/limits" && method === "GET") {
-    return send(res, 200, arborEnabled ? { ...LIMITS, server_types: ["spigot", "arbor"], arbor_game_version: "26.3" } : LIMITS);
+    return send(res, 200, LIMITS);
   }
   if (pathname === "/api/v1/default-plugins" && method === "GET") return send(res, 200, DEFAULT_PLUGINS);
   if (pathname === "/api/v1/catalog" && method === "GET") {
     if (!pluginSelection) return send(res, 503, { detail: "choosing plugins is not switched on for this service yet" });
     return send(res, 200, CATALOG);
+  }
+
+  m = /^\/v1\/link\/players\/([^/]+)$/.exec(pathname);
+  if (m) {
+    if (!arborEnabled) return send(res, 404, { message: "not found" });
+    if (!tenantOf(req)) return send(res, 401, { message: "a valid bearer token is required" });
+    if (method !== "DELETE") return send(res, 405, { message: "method not allowed" });
+    if (!UUID_RE.test(decodeURIComponent(m[1]))) return send(res, 422, { message: "player must be a UUID" });
+    deletedPlayers.push(decodeURIComponent(m[1]).toLowerCase());
+    return send(res, 200, { deleted: true });
   }
 
   if (!pathname.startsWith("/api/v1/servers") && !pathname.startsWith("/api/v1/feedback") && pathname !== "/api/v1/me") {
@@ -690,36 +732,41 @@ async function handle(req, res) {
 
   const servers = serversFor(tenant);
 
-  m = /^\/api\/v1\/link\/players\/([^/]+)$/.exec(pathname);
-  if (m) {
-    if (!arborEnabled) return send(res, 404, { message: "not found" });
-    if (method !== "DELETE") return send(res, 405, { message: "method not allowed" });
-    if (!UUID_RE.test(decodeURIComponent(m[1]))) return send(res, 422, { message: "player must be a UUID" });
-    deletedPlayers.push(decodeURIComponent(m[1]).toLowerCase());
-    return send(res, 204);
-  }
-
-  m = /^\/api\/v1\/servers\/([^/]+)\/link(\/status)?$/.exec(pathname);
+  m = /^\/api\/v1\/servers\/([^/]+)\/(live|link)$/.exec(pathname);
   if (m) {
     const target = servers.get(m[1]);
     if (!arborEnabled || !target || target.server_type !== "arbor") return send(res, 404, { message: "not found" });
-    if (m[2] && method === "GET") {
-      if (!target.link_enabled) return send(res, 403, { error: "link_disabled", message: "dsh-link is switched off for this server" });
-      if (target.state !== "awake") return send(res, 404, { message: "no status yet" });
-      const now = Date.now();
+    const live = () => {
       const online = target.players_online ?? 0;
-      return send(res, 200, {
-        players_online: online,
-        players_max: 20,
-        tps: 19.8,
-        mspt: 12.5,
-        uptime_s: 3600,
-        empty_since: online === 0 ? new Date(now - 5 * 60_000).toISOString() : null,
-        last_save: new Date(now - 90_000).toISOString(),
-        updated_at: new Date(now - 10_000).toISOString(),
-      });
-    }
-    if (!m[2] && method === "PATCH") {
+      const fresh = !!target.link_enabled && target.state === "awake";
+      const now = Date.now();
+      const hook = target.events_webhook_url;
+      return {
+        server: target.name,
+        server_type: "arbor",
+        game_version: target.game_version,
+        link_enabled: !!target.link_enabled,
+        shared_enabled: !!target.shared_enabled,
+        events_webhook: hook
+          ? { set: true, hint: `https://discord.com/api/webhooks/${hook.split("/").at(-2)}/…` }
+          : { set: false, hint: null },
+        fresh,
+        status: fresh
+          ? {
+              at: new Date(now - 10_000).toISOString(),
+              players_online: online,
+              players_max: 20,
+              tps: 19.8,
+              mspt: 12.5,
+              uptime_s: 3600,
+              empty_since: online === 0 ? new Date(now - 5 * 60_000).toISOString() : null,
+              last_save: new Date(now - 90_000).toISOString(),
+            }
+          : null,
+      };
+    };
+    if (m[2] === "live" && method === "GET") return send(res, 200, live());
+    if (m[2] === "link" && method === "PUT") {
       const body = (await readJson(req)) ?? {};
       if (typeof body.link_enabled === "boolean") {
         target.link_enabled = body.link_enabled;
@@ -731,7 +778,13 @@ async function handle(req, res) {
         }
         target.shared_enabled = body.shared_enabled;
       }
-      return send(res, 200, { link_enabled: target.link_enabled, shared_enabled: target.shared_enabled });
+      if ("events_webhook_url" in body) {
+        if (!body.events_webhook_url) delete target.events_webhook_url;
+        else if (typeof body.events_webhook_url === "string" && WEBHOOK_RE.test(body.events_webhook_url)) {
+          target.events_webhook_url = body.events_webhook_url;
+        } else return send(res, 422, { detail: "events_webhook_url must be a discord.com webhook address" });
+      }
+      return send(res, 200, live());
     }
     return send(res, 405, { message: "method not allowed" });
   }
@@ -767,9 +820,12 @@ async function handle(req, res) {
           game_version: "26.3",
           link_enabled: false,
           shared_enabled: false,
-          arbor_mods: ["dsh-link", ...(Array.isArray(body.arbor_mods) ? body.arbor_mods.filter((id) => id in ARBOR_MODS && id !== "dsh-link") : [])].map(
-            (id) => ({ id, version: ARBOR_MODS[id] }),
-          ),
+          arbor_mods: [
+            { id: "dsh-link", version: "0.1.0" },
+            ...(Array.isArray(body.arbor_mods) ? body.arbor_mods : [])
+              .filter((m) => m && typeof m.id === "string" && ARBOR_MODS[m.id] && m.id !== "dsh-link" && /^[0-9a-f]{64}$/.test(m.sha256 ?? ""))
+              .map((m) => ({ id: m.id, url: m.url, sha256: m.sha256 })),
+          ],
         }
       : { server_type: "spigot", game_version: "26.2" };
     const server = {

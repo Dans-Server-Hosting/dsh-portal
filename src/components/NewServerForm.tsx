@@ -170,11 +170,19 @@ export default function NewServerForm({ arbor = null }: { arbor?: ArborOffer | n
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 600 }}>
               Mods
             </Typography>
+            <Typography variant="body2" color="text.secondary" data-testid="link-included">
+              dsh-link, which connects the server to this portal, is always installed. You choose below whether it is switched on.
+            </Typography>
+            {arbor.mods.length === 0 && (
+              <Typography variant="body2" color="text.secondary" data-testid="mod-catalogue-empty">
+                The mod catalogue is empty or could not be loaded. You can add mods later.
+              </Typography>
+            )}
             {arbor.mods.map((mod) => (
               <FormControlLabel
                 key={mod.id}
-                disabled={busy || !!mod.included}
-                checked={!!mod.included || mods.has(mod.id)}
+                disabled={busy}
+                checked={mods.has(mod.id)}
                 onChange={(_, on) =>
                   setMods((prev) => {
                     const next = new Set(prev);
@@ -187,8 +195,7 @@ export default function NewServerForm({ arbor = null }: { arbor?: ArborOffer | n
                 label={
                   <Box>
                     <Typography variant="body1">
-                      {mod.title}
-                      {mod.included ? " (always included)" : ""}
+                      {mod.name} <Typography component="span" variant="body2" color="text.secondary">{mod.version}</Typography>
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
                       {mod.description}

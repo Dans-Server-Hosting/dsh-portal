@@ -57,8 +57,8 @@ test("flag on: choose Arbor, pick a mod, then see status, switches and player-da
   await page.getByTestId("type-arbor").check();
   const picker = page.getByTestId("arbor-mod-picker");
   await expect(picker).toBeVisible();
-  await expect(picker).toContainText("dsh-link (always included)");
-  await expect(page.getByTestId("mod-dsh-link")).toBeDisabled();
+  await expect(page.getByTestId("link-included")).toContainText("always installed");
+  await expect(picker).toContainText("Warps");
   await expect(page.getByTestId("mod-homes")).not.toBeChecked();
   await expect(page.getByTestId("default-plugins-note")).toHaveCount(0);
   await page.getByTestId("mod-homes").check();
@@ -79,14 +79,29 @@ test("flag on: choose Arbor, pick a mod, then see status, switches and player-da
   // dsh-link starts off: no status, privacy text visible, shared data locked
   await expect(page.getByTestId("arbor-status-off")).toBeVisible();
   await expect(page.getByTestId("link-privacy")).toContainText("never sends IP addresses");
+  await expect(page.getByTestId("link-privacy")).toContainText("/dsh privacy off");
+  await expect(page.getByTestId("webhook-state")).toContainText("not set");
+  await expect(page.getByTestId("webhook-input")).toBeDisabled();
   await expect(page.getByTestId("shared-privacy")).toContainText("Turn on dsh-link first");
   await expect(page.getByTestId("shared-toggle")).toBeDisabled();
 
-  await page.getByTestId("link-toggle").check();
+  await page.getByTestId("link-toggle").click();
   await expect(page.getByTestId("link-toggle")).toBeChecked();
   await expect(page.getByTestId("shared-toggle")).toBeEnabled();
-  await page.getByTestId("shared-toggle").check();
+  await page.getByTestId("shared-toggle").click();
   await expect(page.getByTestId("shared-toggle")).toBeChecked();
+
+  // Discord events webhook: write-only, only "set" / "not set" comes back
+  await page.getByTestId("webhook-input").fill("https://example.com/not-discord");
+  await expect(page.getByTestId("webhook-save")).toBeDisabled();
+  await page.getByTestId("webhook-input").fill("https://discord.com/api/webhooks/123456789/abc-DEF_ghi");
+  await page.getByTestId("webhook-save").click();
+  await expect(page.getByTestId("webhook-state")).toContainText("set");
+  await expect(page.getByTestId("webhook-state")).not.toContainText("not set");
+  await expect(page.getByTestId("webhook-input")).toHaveValue("");
+  await expect(page.locator("body")).not.toContainText("abc-DEF_ghi");
+  await page.getByTestId("webhook-remove").click();
+  await expect(page.getByTestId("webhook-state")).toContainText("not set");
 
   // live status: nothing while asleep, then the numbers once awake
   await setMockState(SERVER, "asleep", null);
@@ -101,7 +116,7 @@ test("flag on: choose Arbor, pick a mod, then see status, switches and player-da
   await snapshot(page, testInfo, "arbor-server");
 
   // turning dsh-link off also turns shared data off
-  await page.getByTestId("link-toggle").uncheck();
+  await page.getByTestId("link-toggle").click();
   await expect(page.getByTestId("shared-toggle")).not.toBeChecked();
   await expect(page.getByTestId("shared-toggle")).toBeDisabled();
   await expect(page.getByTestId("arbor-status-off")).toBeVisible();
