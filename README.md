@@ -27,7 +27,7 @@ running in the cluster.
   is only ever read by server-side code, which forwards it to `dsh-api` as a
   Bearer token. The browser never sees the token; it talks to the portal's
   own `/api/*` route handlers (`/api/servers*`, `/api/catalog`,
-  `/api/feedback*`, `/api/account/password`). Sign-out revokes the token with
+  `/api/link/players/[uuid]`, `/api/feedback*`, `/api/account/password`). Sign-out revokes the token with
   `POST /logout` before clearing the cookie. A token that has died while its
   cookie lived on (a password change elsewhere signs other sessions out) loses
   the cookie on the first 401 from `withSession` or the password handler, and
@@ -95,15 +95,17 @@ running in the cluster.
   offers *Spigot (plugins)* or *Arbor (mods, Minecraft 26.3)*, and Arbor swaps the
   plugin note for a mod picker fed by dsh-api's `GET /v1/arbor/catalogue` (the
   `Arborworks/catalogue` `catalogue.json`, read through dsh-api, never from GitHub; the
-  portal sends only mod ids and dsh-api pins the version). An Arbor server's page shows its mods instead of
+  browser sends only mod ids, and the portal's create handler looks each one up in that
+  catalogue and sends dsh-api its pinned URL and checksum). An Arbor server's page shows its mods instead of
   plugins, a live status card (players, TPS, last save, empty since, from
   `GET /api/v1/servers/{name}/live`), the two opt-in switches for dsh-link
   and shared data (`PUT /api/v1/servers/{name}/link`) with the privacy text (including the in-game
   `/dsh privacy off` player opt-out), a write-only **Events webhook (Discord)** field (the page
   only ever says "set" or "not set", with Replace and Remove; events go only there), and
-  **Delete a player's shared data** by UUID (`DELETE /api/v1/link/players/{uuid}`),
+  **Delete a player's shared data** by UUID (`DELETE /v1/link/players/{uuid}`),
   with a confirmation. Without the flag none of this renders. The mock switches
-  it with `POST /mock/arbor` (`MOCK_ARBOR=1` starts it on).
+  it with `POST /mock/arbor` (`MOCK_ARBOR=1` starts it on, and `POST /mock/reset`
+  puts it back to what `MOCK_ARBOR` says).
 - **3D export** on the server page (RFC 0021, dsh-api
   `/api/v1/servers/{name}/exports`): **Export world as 3D** turns a box of the
   world (256 × 256 blocks around spawn by default, or two corners typed under
@@ -148,9 +150,9 @@ running in the cluster.
 |---|---|
 | `/` | the free tier (limits fetched live from `GET /api/v1/limits`), what comes installed (`GET /api/v1/default-plugins`: name, version, description, link to the project) and where more plugins come from (the catalog on the server page while `GET /api/v1/catalog` answers, else the dashboard), how sleeping works, Sign in |
 | `/servers` | the signed-in user's servers: name, address to copy, state pill, Open dashboard, Wake, Delete, and the world thumbnail when there is one |
-| `/servers/new` | name, MOTD, Minecraft username (becomes operator); a line naming the plugins it comes with → create (202); address + one-time password with a live status until online; 403/409/422 shown in plain language, "already being created" links to the pending server |
+| `/servers/new` | name, MOTD, Minecraft username (becomes operator); a line naming the plugins it comes with (while Arbor is on, a Spigot / Arbor choice instead, with a mod picker for Arbor) → create (202); address + one-time password with a live status until online; 403/409/422 shown in plain language, "already being created" links to the pending server |
 | `/account` | who is signed in, and a change-password form (current, new, confirm, live rules) → UserAuth via `POST /api/account/password` |
-| `/servers/[name]` | one server: address, state, last woken, dashboard link, its plugins (install from the catalog, remove, restart to apply; the default plugins while selection is off), 3D export (while dsh-api has it on), the world thumbnail with Draw/Refresh (while dsh-api has it on), delete with typed confirmation |
+| `/servers/[name]` | one server: address, state, last woken, dashboard link, its plugins (install from the catalog, remove, restart to apply; the default plugins while selection is off), 3D export (while dsh-api has it on), the world thumbnail with Draw/Refresh (while dsh-api has it on), for an Arbor server its mods, live status, dsh-link and shared-data switches, events webhook and player-data deletion (while dsh-api has Arbor on), delete with typed confirmation |
 | `/feedback` | a textarea with a counter → `POST /api/v1/feedback` with `page` = where the user came from; thanks on success |
 | `/admin/feedback` | admins only: feedback newest first, New / Read / All filter, Mark read / Mark new; "not found" for everyone else |
 | `/auth/login` | username + password → UserAuth `POST /login`; a 401 is shown plainly |
@@ -161,6 +163,7 @@ running in the cluster.
 | `/api/servers/[name]/plugins…`, `/api/catalog` | the plugin proxies: the server's plugins, install and remove one (`PUT` / `DELETE` `plugins/[slug]`), and `apply`, which sends `confirm_players: false` unless the browser sent exactly `true`; `/api/catalog` needs no session, as the catalog is public at `dsh-api` |
 | `/api/servers/[name]/exports…` | the world-export proxies: list/start, one/delete, `link`, and `preview/[file]`, which passes usd-web's `index.json` and `*.uwt` tiles through as bytes (any other file name is a 404) |
 | `/api/servers/[name]/thumbnail…` | the world-thumbnail proxies: the status and Draw/Refresh, and `[file]`, which passes only `thumb.webp` and `poster.png` through (any other file name is a 404) |
+| `/api/servers/[name]/live`, `/api/servers/[name]/link`, `/api/link/players/[uuid]` | the Arbor proxies: an Arbor server's live status, `PUT` its dsh-link switches and events webhook (only boolean switches and a string or `null` webhook are passed on; a body that is not a JSON object is the portal's own 400), and `DELETE` one player's shared data (an id that is not a UUID is the portal's own 422). The create proxy (`/api/servers`) turns the Arbor mod ids the browser sends into the catalogue's pinned URL and checksum (503 when the catalogue cannot be read, 422 for an id it does not list) |
 | `/api/health` | what the Kubernetes probes ask: 200 with no session and no call to `dsh-api`, so a slow API does not restart the portal |
 | `/robots.txt`, `/sitemap.xml` | generated from `src/app/robots.ts` and `src/app/sitemap.ts`: the signed-in pages and `/api/` are disallowed, and the sitemap lists the public pages (`/`, `/auth/login`, `/auth/register`) |
 
@@ -263,7 +266,7 @@ username `admin` as an administrator; every other account is a normal user.
 npm run lint
 npm run typecheck
 npm run build
-npm test            # Playwright: register → sign in → create (202 → provisioning → online, 409 while pending, provisioning/stopped pills) → see → delete, a name taken by another account or containing "omcsi", the create proxy trimming the name and MOTD, leaving a blank or non-string MOTD out and treating a non-string name as empty, the create, feedback and password handlers' 400 for a body that is not a JSON object, another account's server as not found, a 502 from the API, a taken username at registration, protected pages sending a signed-out visitor to sign in, the server and feedback proxies' sign-in rule, feedback → admin, the feedback proxy keeping only a portal path as the page and treating a non-string message as empty, change password (its handler's sign-in rule, and any other refusal in the handler's own words), a dead session going to the sign-in form with its cookie cleared, from a poll or straight from a server-rendered page, plugins (install with a dependency, remove, restart to apply, selection off, the proxies' sign-in rule and apply's exact-true confirm), 3D export (export, preview, download, delete, a live copy, a failure, a chosen area, the daily limit, switched off, the proxies' sign-in rule and preview file filter, the preview by taps on an iPhone profile), the world thumbnail (draw it, see it on the server page and the card, the still poster for reduced motion, a failed refresh keeping the previous picture, the daily limit, switched off, the proxies' sign-in rule and file filter), dark/light toggle, SEO tags + robots.txt + sitemap, the health route calling nothing upstream and the Deployment's probes using it, the limits worded for counts of one and above, the wording and password-rule helpers in `src/lib` checked directly (once, with no page), desktop + 400px phone
+npm test            # Playwright: register → sign in → create (202 → provisioning → online, 409 while pending, provisioning/stopped pills) → see → delete, a name taken by another account or containing "omcsi", the create proxy trimming the name and MOTD, leaving a blank or non-string MOTD out and treating a non-string name as empty, the create, feedback and password handlers' 400 for a body that is not a JSON object, another account's server as not found, a 502 from the API, a taken username at registration, protected pages sending a signed-out visitor to sign in, the server and feedback proxies' sign-in rule, feedback → admin, the feedback proxy keeping only a portal path as the page and treating a non-string message as empty, change password (its handler's sign-in rule, and any other refusal in the handler's own words), a dead session going to the sign-in form with its cookie cleared, from a poll or straight from a server-rendered page, plugins (install with a dependency, remove, restart to apply, selection off, the proxies' sign-in rule and apply's exact-true confirm), 3D export (export, preview, download, delete, a live copy, a failure, a chosen area, the daily limit, switched off, the proxies' sign-in rule and preview file filter, the preview by taps on an iPhone profile), the world thumbnail (draw it, see it on the server page and the card, the still poster for reduced motion, a failed refresh keeping the previous picture, the daily limit, switched off, the proxies' sign-in rule and file filter), Arbor (switched off leaving the create form and server page unchanged; switched on: choose Arbor and a mod, then live status, the dsh-link switches and player-data deletion, and a Spigot server keeping its plugins), dark/light toggle, SEO tags + robots.txt + sitemap, the health route calling nothing upstream and the Deployment's probes using it, the limits worded for counts of one and above, the wording and password-rule helpers in `src/lib` checked directly (once, with no page), desktop + 400px phone
 ```
 
 `npm test` starts the mock (with `MOCK_PROVISION_MS` set high, so the tests

@@ -345,9 +345,9 @@ export interface LinkUpdate {
 }
 
 /**
- * An Arbor mod as dsh-api serves the catalogue (GET /api/v1/arbor/catalogue, from
- * Arborworks/catalogue's catalogue.json). dsh-api pins the chosen version at
- * selection; the portal sends only ids.
+ * An Arbor mod as dsh-api serves the catalogue (GET /v1/arbor/catalogue, from
+ * Arborworks/catalogue's catalogue.json). The browser sends only ids; the
+ * portal's create handler pins each one's url and sha256 from this catalogue.
  */
 export interface ArborCatalogMod {
   id: string;
