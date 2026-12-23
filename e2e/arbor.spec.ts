@@ -140,6 +140,31 @@ test("flag on: choose Arbor, pick a mod, then see status, switches and player-da
   expect(await mockDeletedPlayers()).toEqual([UUID]);
 });
 
+test("a mod that left the catalogue is what the create form complains about, not the name", async ({ page }, testInfo) => {
+  await setMockArbor(true);
+  await signIn(page, USER, PASSWORD);
+  await page.goto("/servers/new");
+  await page.getByTestId("type-arbor").check();
+  await page.getByTestId("mod-homes").check();
+  await page.getByTestId("name-input").fill(SERVER);
+
+  // The form was loaded before the mod was withdrawn, so it sends an id the catalogue no longer has.
+  await page.route("**/api/servers", (route) =>
+    route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), arbor_mods: ["withdrawn-mod"] }) }),
+  );
+  await page.getByTestId("create-submit").click();
+  const error = page.getByTestId("create-error");
+  await expect(error).toHaveText("One of the chosen mods is not in the catalogue any more.");
+  await snapshot(page, testInfo, "arbor-mod-withdrawn");
+  await page.unroute("**/api/servers");
+
+  // With no catalogue to pin the mod from, nothing is created either.
+  await setMockArbor(false);
+  await page.getByTestId("create-submit").click();
+  await expect(error).toHaveText("The mod catalogue is not available right now. Try again in a moment.");
+  expect(await (await page.request.get("/api/servers")).json()).toEqual([]);
+});
+
 test("flag on: a Spigot server keeps its plugins and has no Arbor section", async ({ page }) => {
   await setMockArbor(true);
   await signIn(page, USER, PASSWORD);
