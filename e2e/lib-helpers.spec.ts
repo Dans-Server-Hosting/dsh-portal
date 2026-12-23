@@ -107,14 +107,18 @@ test("a new password must also differ from the current one", () => {
   expect(newPasswordProblem("weak", "weak")).toBe("The password needs 8-72 characters, an uppercase letter, a digit, a symbol.");
 });
 
-test("formatWait rounds a wait up to minutes, then to hours from two hours on", () => {
+test("formatWait rounds a wait up, to minutes and from two hours on to hours", () => {
   expect(formatWait(0)).toBe("under a minute");
   expect(formatWait(59)).toBe("under a minute");
   expect(formatWait(60)).toBe("1 minute");
   expect(formatWait(61)).toBe("2 minutes");
   expect(formatWait(119 * 60)).toBe("119 minutes");
   expect(formatWait(119 * 60 + 1)).toBe("2 hours");
+  expect(formatWait(120 * 60)).toBe("2 hours");
+  // Never less than the real wait: trying again after "2 hours" would be refused.
+  expect(formatWait(120 * 60 + 1)).toBe("3 hours");
   expect(formatWait(150 * 60)).toBe("3 hours");
+  expect(formatWait(24 * 3600)).toBe("24 hours");
 });
 
 test("explain words each status the way the page it came from needs", () => {
