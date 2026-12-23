@@ -25,7 +25,8 @@ export async function POST(request: NextRequest) {
     const catalogue = wanted.length > 0 ? await api.arborCatalogue().catch(() => null) : [];
     if (!catalogue) return NextResponse.json({ message: "The mod catalogue is not available right now. Try again in a moment." }, { status: 503 });
     const pinned = wanted.map((id) => catalogue.find((m) => m.id === id));
-    if (pinned.some((m) => !m)) return NextResponse.json({ message: "One of the chosen mods is not in the catalogue any more." }, { status: 422 });
+    // A 400, not a 422: the create form reads a 422 as a refused server name.
+    if (pinned.some((m) => !m)) return NextResponse.json({ message: "One of the chosen mods is not in the catalogue any more." }, { status: 400 });
     payload.server_type = "arbor";
     payload.arbor_mods = pinned.slice(0, 50).map((m) => ({ id: m!.id, url: m!.url, sha256: m!.sha256 }));
   }

@@ -60,12 +60,12 @@ function sentence(message: string): string {
   return message.charAt(0).toUpperCase() + message.slice(1).replace(/([^.])$/, "$1.");
 }
 
-/** "3 hours", "12 minutes", "under a minute". */
+/** "3 hours", "12 minutes", "under a minute"; rounded up, so trying again then is never too early. */
 export function formatWait(seconds: number): string {
   if (seconds < 60) return "under a minute";
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 120) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
-  const hours = Math.round(minutes / 60);
+  const hours = Math.ceil(minutes / 60);
   return `${hours} hour${hours === 1 ? "" : "s"}`;
 }
 
